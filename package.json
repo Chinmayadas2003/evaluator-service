@@ -10,6 +10,7 @@
     "prestart": "npm run build",
     "watch": "npx tsc -w",
     "start": "npx nodemon dist/index.js",
+    "test": "npx tsc && node --test test/execution-hardening.test.js",
     "dev": "npx concurrently --kill-others \"npm run watch\" \"npm start\""
   },
   "keywords": [],

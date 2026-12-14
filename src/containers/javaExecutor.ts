@@ -1,11 +1,11 @@
-import Docker from "dockerode";
-
 import CodeExecutorStrategy, {
   ExecutionResponse,
 } from "../types/CodeExecutorStrategy";
 import { JAVA_IMAGE } from "../utils/constants";
 import createContainer from "./containerFactory";
+import runContainer from "./containerRunner";
 import decodeDockerStream from "./dockerHelper";
+import { buildExecutionCommand } from "./executionCommand";
 import pullImage from "./pullImage";
 
 class JavaExecutor implements CodeExecutorStrategy {
@@ -13,77 +13,26 @@ class JavaExecutor implements CodeExecutorStrategy {
     code: string,
     inputTestCase: string,
   ): Promise<ExecutionResponse> {
-    console.log(code, inputTestCase);
-    const rawLogBuffer: Buffer[] = [];
-
+    const command = buildExecutionCommand("java", code, inputTestCase);
     await pullImage(JAVA_IMAGE);
 
-    console.log("Initializing a new Java Docker container");
-    console.log(`Code received is \n ${code.replace(/'/g, `'\\"`)}`);
-    const runCommand = `echo '${code.replace(/'/g, `'\\"`)}' > Main.java && javac Main.java && echo '${inputTestCase.replace(/'/g, `'\\"`)}' | java Main`;
-    console.log(runCommand);
-
-    const javaDockerContainer = await createContainer(JAVA_IMAGE, [
+    const container = await createContainer(JAVA_IMAGE, [
       "/bin/sh",
       "-c",
-      runCommand,
+      command,
     ]);
 
-    // Starting the Docker container
-    await javaDockerContainer.start();
-
-    console.log("Started the Docker container");
-
-    const loggerStream = await javaDockerContainer.logs({
-      stdout: true,
-      stderr: true,
-      timestamps: false,
-      follow: true, // Stream the logs in real-time
-    });
-
-    // Attach events on the stream objects to start and stop reading
-    loggerStream.on("data", (chunk) => {
-      rawLogBuffer.push(chunk);
-    });
-
     try {
-      const codeResponse: string = await this.fetchDecodedStream(
-        loggerStream,
-        rawLogBuffer,
-      );
-      return { output: codeResponse, status: "COMPLETED" };
+      const result = await runContainer(container, decodeDockerStream);
+      return result.stderr
+        ? { output: result.stderr, status: "ERROR" }
+        : { output: result.stdout, status: "COMPLETED" };
     } catch (error) {
-      return { output: error as string, status: "ERROR" };
-    } finally {
-      await javaDockerContainer.remove();
+      return {
+        output: error instanceof Error ? error.message : String(error),
+        status: "ERROR",
+      };
     }
-  }
-
-  fetchDecodedStream(
-    loggerStream: any,
-    rawLogBuffer: Buffer[],
-  ): Promise<string> {
-    // TODO: Cleanup repetitive fetchDecodedStream
-    // TODO: May be moved to the docker helper util
-
-    return new Promise((res, rej) => {
-      const timeout = setTimeout(() => {
-        console.log("Timeout called");
-        rej("TLE");
-      }, 2000);
-      loggerStream.on("end", () => {
-        // This callback executes when the stream ends
-        clearTimeout(timeout);
-        console.log(rawLogBuffer);
-        const completeBuffer = Buffer.concat(rawLogBuffer);
-        const decodedStream = decodeDockerStream(completeBuffer);
-        if (decodedStream.stderr) {
-          rej(decodedStream.stderr);
-        } else {
-          res(decodedStream.stdout);
-        }
-      });
-    });
   }
 }
 
